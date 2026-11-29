@@ -9,6 +9,9 @@
   * Tests on `node:test`, plus a differential test against on-finished 2.4.2 on
     EventEmitters and on real HTTP servers and sockets
   * CI: Node.js 22, 24 and 26 on Linux and Windows, 100% coverage, benchmark
+  * deps: remove ee-first; the part on-finished uses is ported into `src/index.ts`
+    (ee-first 1.1.1, Copyright (c) 2014 Jonathan Ong, MIT License), with the same
+    listeners, added and removed in the same order
 
 2.4.2
 =====

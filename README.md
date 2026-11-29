@@ -17,7 +17,10 @@ removed, and what is left afterwards), and differs only in how it is built:
   * strict TypeScript in `src/`, compiled to CommonJS (never ESM-only), with
     a hand-written `index.d.ts` in the shape of `@types/on-finished`
   * Node.js 22 or newer
-  * the same one dependency as 2.4.2, `ee-first`
+  * no dependencies: `ee-first`, which listens for the first of some events
+    on some emitters and then removes all its listeners, is ported into
+    `src/index.ts` (only what on-finished uses), with credit to its author,
+    Jonathan Ong (MIT)
   * tests on `node:test`, with 100% coverage, and a benchmark against 2.4.2
 
 It is not published to npm: abedmurrar/express vendors it.

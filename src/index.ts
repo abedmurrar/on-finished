@@ -49,6 +49,27 @@ interface MessageLike extends EventEmitter {
 type Listener = (err: Error | null, msg: MessageLike) => void
 
 /**
+ * What first() calls `done` with: the error for an 'error' event (null for
+ * any other), the emitter, the event, and every argument emitted.
+ * @private
+ */
+type FirstDone = (err: Error | null, ee: EventEmitter, event: string, args: unknown[]) => void
+
+/**
+ * The listeners first() adds: one per event, each named `onevent`.
+ * @private
+ */
+type EventListener = (this: EventEmitter, arg1: unknown) => void
+
+/**
+ * What first() returns: `cancel()` removes every listener it added.
+ * @private
+ */
+interface First {
+  cancel(): void
+}
+
+/**
  * The one listener a message gets, with the queue of listeners it calls.
  * @private
  */
@@ -74,11 +95,12 @@ module.exports.isFinished = isFinished
  * 2.4.2 tried `require('async_hooks')` and fell back to `{}`; it is there
  * on every Node.js this fork runs on. AsyncResource is still read from the
  * module at each call, as 2.4.2 does.
+ *
+ * 2.4.2 also required `ee-first`; its function is ported as first() below.
  * @private
  */
 
 const asyncHooks = require('node:async_hooks') as typeof import('node:async_hooks')
-const first = require('ee-first') as typeof import('ee-first')
 
 /**
  * Variables.
@@ -148,8 +170,8 @@ function isFinished(msg: MessageLike): boolean | undefined {
  */
 
 function attachFinishedListener(msg: MessageLike, callback: (err: Error | null) => void): void {
-  let eeMsg: { cancel(): void }
-  let eeSocket: { cancel(): void }
+  let eeMsg: First
+  let eeSocket: First
   let finished = false
 
   function onFinish(error: Error | null): void {
@@ -288,4 +310,85 @@ function wrap(fn: Listener): Listener {
  */
 function writableEnded(res: MessageLike): unknown {
   return typeof res.writableEnded === 'boolean' ? res.writableEnded : res.finished
+}
+
+/**
+ * Get the first event in a set of event emitters and event pairs: add a
+ * listener for each event on each emitter, and on the first of them to be
+ * emitted, remove them all and call `done`. `cancel()` removes them all
+ * without calling `done`.
+ *
+ * Ported from ee-first 1.1.1 (https://github.com/jonathanong/ee-first),
+ * Copyright(c) 2014 Jonathan Ong, MIT Licensed. As there, the listeners
+ * are added with `ee.on()` in the order given, each one recorded only
+ * after it is added, and removed with `ee.removeListener()` in the same
+ * order. Nothing stops `done` from being called twice: a listener removed
+ * while an emit() is already calling that event's listeners is still
+ * called by it (EventEmitter calls a copy of the list), as with ee-first.
+ * Not ported, because on-finished never uses them: the TypeError for
+ * arguments that are not `[ee, ...events]` arrays, and calling the
+ * returned thunk to replace `done`.
+ *
+ * @param {array} stuff
+ * @param {function} done
+ * @private
+ */
+
+function first(stuff: [EventEmitter, ...string[]][], done: FirstDone): First {
+  const cleanups: { ee: EventEmitter; event: string; fn: EventListener }[] = []
+
+  for (let i = 0; i < stuff.length; i++) {
+    // i < stuff.length, and each member is [ee, ...events]
+    const arr = stuff[i]!
+    const ee = arr[0]
+
+    for (let j = 1; j < arr.length; j++) {
+      const event = arr[j] as string
+      const fn = eventListener(event, callback)
+
+      // listen to the event
+      ee.on(event, fn)
+      // push this listener to the list of cleanups
+      cleanups.push({ ee: ee, event: event, fn: fn })
+    }
+  }
+
+  function callback(err: Error | null, ee: EventEmitter, event: string, args: unknown[]): void {
+    cleanup()
+    done(err, ee, event, args)
+  }
+
+  function cleanup(): void {
+    for (let i = 0; i < cleanups.length; i++) {
+      const x = cleanups[i]!
+      x.ee.removeListener(x.event, x.fn)
+    }
+  }
+
+  return { cancel: cleanup }
+}
+
+/**
+ * Create the event listener: it calls `done` with the first argument
+ * emitted as the error if the event is 'error' (null otherwise), the
+ * emitter, the event, and a copy of every argument emitted.
+ *
+ * Ported from ee-first 1.1.1's listener(), named `onevent` and taking one
+ * parameter, as there.
+ * @private
+ */
+
+function eventListener(event: string, done: FirstDone): EventListener {
+  return function onevent(this: EventEmitter, arg1: unknown): void {
+    // a copy of every argument, made as ee-first makes it (Array.from()
+    // on `arguments` makes attaching about a third slower)
+    const args: unknown[] = new Array(arguments.length)
+    for (let i = 0; i < args.length; i++) {
+      args[i] = arguments[i]
+    }
+    // whatever an 'error' event emits, typed as onFinished's listeners get it
+    const err = event === 'error' ? (arg1 as Error | null) : null
+
+    done(err, this, event, args)
+  }
 }

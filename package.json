@@ -11,12 +11,8 @@
   "type": "commonjs",
   "main": "index.js",
   "types": "index.d.ts",
-  "dependencies": {
-    "ee-first": "1.1.1"
-  },
   "devDependencies": {
     "@biomejs/biome": "2.6.7",
-    "@types/ee-first": "^1.1.4",
     "@types/node": "^22.20.5",
     "fast-check": "^4.10.2",
     "on-finished-2.4.2": "npm:on-finished@2.4.2",
