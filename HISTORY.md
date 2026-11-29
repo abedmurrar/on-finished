@@ -1,3 +1,15 @@
+2.4.3-fork.0 / unreleased
+=========================
+
+  * Fork of on-finished 2.4.2 at abedmurrar/on-finished, with the same behaviour
+  * Strict TypeScript in `src/`, compiled to CommonJS, with hand-written `index.d.ts`
+    in the shape of `@types/on-finished`
+  * Requires Node.js 22 or newer
+  * No `var`: `const`, or `let` where reassigned (Biome's `noVar` rule)
+  * Tests on `node:test`, plus a differential test against on-finished 2.4.2 on
+    EventEmitters and on real HTTP servers and sockets
+  * CI: Node.js 22, 24 and 26 on Linux and Windows, 100% coverage, benchmark
+
 2.4.2
 =====
 

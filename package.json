@@ -1,43 +1,42 @@
 {
   "name": "on-finished",
   "description": "Execute a callback when a request closes, finishes, or errors",
-  "version": "2.4.2",
+  "version": "2.4.3-fork.0",
   "contributors": [
     "Douglas Christopher Wilson <doug@somethingdoug.com>",
     "Jonathan Ong <me@jongleberry.com> (http://jongleberry.com)"
   ],
   "license": "MIT",
-  "repository": "jshttp/on-finished",
-  "funding": {
-    "type": "opencollective",
-    "url": "https://opencollective.com/express"
-  },
+  "repository": "abedmurrar/on-finished",
   "type": "commonjs",
+  "main": "index.js",
+  "types": "index.d.ts",
   "dependencies": {
     "ee-first": "1.1.1"
   },
   "devDependencies": {
-    "eslint": "8.17.0",
-    "eslint-config-standard": "14.1.1",
-    "eslint-plugin-import": "2.26.0",
-    "eslint-plugin-markdown": "2.2.1",
-    "eslint-plugin-node": "11.1.0",
-    "eslint-plugin-promise": "6.0.0",
-    "eslint-plugin-standard": "4.1.0",
-    "mocha": "12.0.3",
-    "nyc": "15.1.0"
+    "@biomejs/biome": "2.6.7",
+    "@types/ee-first": "^1.1.4",
+    "@types/node": "^22.20.5",
+    "fast-check": "^4.10.2",
+    "on-finished-2.4.2": "npm:on-finished@2.4.2",
+    "tinybench": "^5.1.0",
+    "typescript": "^7.0.2"
   },
   "engines": {
-    "node": ">= 0.8"
+    "node": ">= 22"
   },
   "files": [
     "LICENSE",
-    "index.js"
+    "index.js",
+    "index.d.ts"
   ],
   "scripts": {
-    "lint": "eslint .",
-    "test": "mocha --reporter spec --check-leaks test/",
-    "test-ci": "nyc --reporter=lcovonly --reporter=text npm test",
-    "test-cov": "nyc --reporter=html --reporter=text npm test"
+    "build": "tsc -p tsconfig.json",
+    "bench": "npm run build && node benchmark/index.js",
+    "lint": "biome ci .",
+    "typecheck": "tsc -p tsconfig.json --noEmit && tsc -p test/tsconfig.json",
+    "test": "npm run build && node --test test/test.js test/property.js",
+    "test-ci": "npm run build && node --test --experimental-test-coverage --test-coverage-include=index.js --test-coverage-lines=100 --test-coverage-branches=100 --test-coverage-functions=100 test/test.js test/property.js"
   }
 }
