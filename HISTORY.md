@@ -1,3 +1,20 @@
+2.4.3-fork.0 / unreleased
+=========================
+
+  * Fork of on-finished 2.4.2 at abedmurrar/on-finished, with the same behaviour
+  * Strict TypeScript in `src/`, compiled to CommonJS, with hand-written `index.d.ts`
+    in the shape of `@types/on-finished`
+  * `import` sees the same names as in 2.4.2 (`default`, `isFinished` and
+    `module.exports`, no `__esModule`)
+  * Requires Node.js 22 or newer
+  * No `var`: `const`, or `let` where reassigned (Biome's `noVar` rule)
+  * Tests on `node:test`, plus a differential test against on-finished 2.4.2 on
+    EventEmitters and on real HTTP servers and sockets
+  * CI: Node.js 22, 24 and 26 on Linux and Windows, 100% coverage, benchmark
+  * deps: remove ee-first; the part on-finished uses is ported into `src/index.ts`
+    (ee-first 1.1.1, Copyright (c) 2014 Jonathan Ong, MIT License), with the same
+    listeners, added and removed in the same order
+
 2.4.2
 =====
 

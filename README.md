@@ -1,12 +1,29 @@
 # on-finished
 
-[![NPM Version][npm-version-image]][npm-url]
-[![NPM Downloads][npm-downloads-image]][npm-url]
-[![Node.js Version][node-image]][node-url]
-[![Build Status][ci-image]][ci-url]
-[![Coverage Status][coveralls-image]][coveralls-url]
+[![CI][ci-image]][ci-url]
 
 Execute a callback when a HTTP request closes, finishes, or errors.
+
+## This fork
+
+This is [abedmurrar/on-finished](https://github.com/abedmurrar/on-finished),
+a fork of [jshttp/on-finished](https://github.com/jshttp/on-finished) used
+by [abedmurrar/express](https://github.com/abedmurrar/express). It behaves
+exactly as on-finished 2.4.2 does (a differential test drives both through
+the same scripts of events, on EventEmitters and on real HTTP servers and
+sockets, and compares every listener call, every listener added and
+removed, and what is left afterwards), and differs only in how it is built:
+
+  * strict TypeScript in `src/`, compiled to CommonJS (never ESM-only), with
+    a hand-written `index.d.ts` in the shape of `@types/on-finished`
+  * Node.js 22 or newer
+  * no dependencies: `ee-first`, which listens for the first of some events
+    on some emitters and then removes all its listeners, is ported into
+    `src/index.ts` (only what on-finished uses), with credit to its author,
+    Jonathan Ong (MIT)
+  * tests on `node:test`, with 100% coverage, and a benchmark against 2.4.2
+
+It is not published to npm: abedmurrar/express vendors it.
 
 ## Install
 
@@ -18,10 +35,12 @@ This is a [Node.js](https://nodejs.org/en/) module available through the
 $ npm install on-finished
 ```
 
+(That installs upstream's package. This fork isn't on npm; see "This fork".)
+
 ## API
 
 ```js
-var onFinished = require('on-finished')
+const onFinished = require('on-finished')
 ```
 
 ### onFinished(res, listener)
@@ -35,8 +54,6 @@ Listening to the end of a response would be used to close things associated
 with the response, like open files.
 
 Listener is invoked as `listener(err, res)`.
-
-<!-- eslint-disable handle-callback-err -->
 
 ```js
 onFinished(res, function (err, res) {
@@ -57,10 +74,8 @@ after reading the data.
 
 Listener is invoked as `listener(err, req)`.
 
-<!-- eslint-disable handle-callback-err -->
-
 ```js
-var data = ''
+let data = ''
 
 req.setEncoding('utf8')
 req.on('data', function (str) {
@@ -133,13 +148,13 @@ The following code ensures that file descriptors are always closed
 once the response finishes.
 
 ```js
-var destroy = require('destroy')
-var fs = require('fs')
-var http = require('http')
-var onFinished = require('on-finished')
+const destroy = require('destroy')
+const fs = require('node:fs')
+const http = require('node:http')
+const onFinished = require('on-finished')
 
 http.createServer(function onRequest (req, res) {
-  var stream = fs.createReadStream('package.json')
+  const stream = fs.createReadStream('package.json')
   stream.pipe(res)
   onFinished(res, function () {
     destroy(stream)
@@ -147,16 +162,15 @@ http.createServer(function onRequest (req, res) {
 })
 ```
 
+## Benchmark
+
+`npm run bench` compares this fork with on-finished 2.4.2 on the same calls
+(tinybench). CI runs it on every pull request and writes the table to the
+job summary.
+
 ## License
 
 [MIT](LICENSE)
 
-[ci-image]: https://badgen.net/github/checks/jshttp/on-finished/master?label=ci
-[ci-url]: https://github.com/jshttp/on-finished/actions/workflows/ci.yml
-[coveralls-image]: https://badgen.net/coveralls/c/github/jshttp/on-finished/master
-[coveralls-url]: https://coveralls.io/r/jshttp/on-finished?branch=master
-[node-image]: https://badgen.net/npm/node/on-finished
-[node-url]: https://nodejs.org/en/download
-[npm-downloads-image]: https://badgen.net/npm/dm/on-finished
-[npm-url]: https://npmjs.org/package/on-finished
-[npm-version-image]: https://badgen.net/npm/v/on-finished
+[ci-image]: https://github.com/abedmurrar/on-finished/actions/workflows/ci.yml/badge.svg?branch=2.x
+[ci-url]: https://github.com/abedmurrar/on-finished/actions/workflows/ci.yml

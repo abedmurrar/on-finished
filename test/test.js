@@ -1,22 +1,50 @@
+'use strict'
 
-var assert = require('assert')
-var asyncHooks = tryRequire('async_hooks')
-var http = require('http')
-var net = require('net')
-var onFinished = require('..')
+// on-finished 2.4.2's test suite, on node:test. AsyncLocalStorage is on
+// every Node.js the fork runs on, so its tests always run. Servers are
+// made with createServer() and raw client sockets with connect(), and
+// after each test the client sockets are destroyed (one that never reads
+// would otherwise stay open after the server closes), and, if the test
+// failed, the servers are closed (a failed assertion would otherwise leave
+// its server listening, and the run waiting for it).
 
-var describeAsyncHooks = typeof asyncHooks.AsyncLocalStorage === 'function'
-  ? describe
-  : describe.skip
+const { afterEach, describe, it } = require('node:test')
+const assert = require('node:assert')
+const asyncHooks = require('node:async_hooks')
+const { Buffer } = require('node:buffer')
+const http = require('node:http')
+const net = require('node:net')
+const onFinished = require('..')
+
+const servers = new Set()
+const sockets = new Set()
+const accepted = new Set()
+
+afterEach(function (t) {
+  for (const socket of sockets) socket.destroy()
+  sockets.clear()
+  // a test that passed has closed its server
+  if (!t.passed) {
+    for (const server of servers) {
+      server.closeAllConnections()
+      if (server.listening) server.close()
+    }
+    // the sockets of CONNECT and Upgrade requests, which the server no
+    // longer tracks
+    for (const socket of accepted) socket.destroy()
+  }
+  servers.clear()
+  accepted.clear()
+})
 
 describe('onFinished(res, listener)', function () {
-  it('should invoke listener given an unknown object', function (done) {
+  it('should invoke listener given an unknown object', function (t, done) {
     onFinished({}, done)
   })
 
   describe('when the response finishes', function () {
-    it('should fire the callback', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should fire the callback', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(res, done)
         setTimeout(res.end.bind(res), 0)
       })
@@ -24,8 +52,8 @@ describe('onFinished(res, listener)', function () {
       sendGet(server)
     })
 
-    it('should include the response object', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should include the response object', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(res, function (err, msg) {
           assert.ok(!err)
           assert.strictEqual(msg, res)
@@ -38,8 +66,8 @@ describe('onFinished(res, listener)', function () {
     })
 
     describe('when called after finish', function () {
-      it('should fire when called after finish', function (done) {
-        var server = http.createServer(function (req, res) {
+      it('should fire when called after finish', function (t, done) {
+        const server = createServer(function (req, res) {
           onFinished(res, function () {
             onFinished(res, done)
           })
@@ -49,12 +77,12 @@ describe('onFinished(res, listener)', function () {
         sendGet(server)
       })
 
-      describeAsyncHooks('when async local storage', function () {
-        it('should presist store in callback', function (done) {
-          var asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
-          var store = { foo: 'bar' }
+      describe('when async local storage', function () {
+        it('should presist store in callback', function (t, done) {
+          const asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
+          const store = { foo: 'bar' }
 
-          var server = http.createServer(function (req, res) {
+          const server = createServer(function (req, res) {
             onFinished(res, function () {
               asyncLocalStorage.run(store, function () {
                 onFinished(res, function () {
@@ -71,12 +99,12 @@ describe('onFinished(res, listener)', function () {
       })
     })
 
-    describeAsyncHooks('when async local storage', function () {
-      it('should presist store in callback', function (done) {
-        var asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
-        var store = { foo: 'bar' }
+    describe('when async local storage', function () {
+      it('should presist store in callback', function (t, done) {
+        const asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
+        const store = { foo: 'bar' }
 
-        var server = http.createServer(function (req, res) {
+        const server = createServer(function (req, res) {
           asyncLocalStorage.run(store, function () {
             onFinished(res, function () {
               assert.strictEqual(asyncLocalStorage.getStore().foo, 'bar')
@@ -92,9 +120,9 @@ describe('onFinished(res, listener)', function () {
   })
 
   describe('when using keep-alive', function () {
-    it('should fire for each response', function (done) {
-      var called = false
-      var server = http.createServer(function (req, res) {
+    it('should fire for each response', function (t, done) {
+      let called = false
+      const server = createServer(function (req, res) {
         onFinished(res, function () {
           if (called) {
             socket.end()
@@ -110,10 +138,10 @@ describe('onFinished(res, listener)', function () {
 
         res.end()
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this)
         })
       })
@@ -121,10 +149,10 @@ describe('onFinished(res, listener)', function () {
   })
 
   describe('when requests pipelined', function () {
-    it('should fire for each request', function (done) {
-      var count = 0
-      var responses = []
-      var server = http.createServer(function (req, res) {
+    it('should fire for each request', function (t, done) {
+      let count = 0
+      const responses = []
+      const server = createServer(function (req, res) {
         responses.push(res)
 
         onFinished(res, function (err) {
@@ -158,11 +186,11 @@ describe('onFinished(res, listener)', function () {
 
         req.resume()
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        var data = ''
-        socket = net.connect(this.address().port, function () {
+        let data = ''
+        socket = connect(this.address().port, function () {
           writeRequest(this)
         })
 
@@ -179,8 +207,8 @@ describe('onFinished(res, listener)', function () {
   })
 
   describe('when response errors', function () {
-    it('should fire with error', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should fire with error', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(res, function (err) {
           assert.ok(err)
           server.close(done)
@@ -189,17 +217,17 @@ describe('onFinished(res, listener)', function () {
         socket.on('error', noop)
         socket.write('W')
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this, true)
         })
       })
     })
 
-    it('should include the response object', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should include the response object', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(res, function (err, msg) {
           assert.ok(err)
           assert.strictEqual(msg, res)
@@ -209,10 +237,10 @@ describe('onFinished(res, listener)', function () {
         socket.on('error', noop)
         socket.write('W')
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this, true)
         })
       })
@@ -220,14 +248,14 @@ describe('onFinished(res, listener)', function () {
   })
 
   describe('when the response aborts', function () {
-    it('should execute the callback', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should execute the callback', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         onFinished(res, close(server, done))
         setTimeout(client.abort.bind(client), 0)
       })
       server.listen(function () {
-        var port = this.address().port
+        const port = this.address().port
         client = http.get('http://127.0.0.1:' + port)
         client.on('error', noop)
       })
@@ -235,10 +263,10 @@ describe('onFinished(res, listener)', function () {
   })
 
   describe('when calling many times on same response', function () {
-    it('should not print warnings', function (done) {
-      var server = http.createServer(function (req, res) {
-        var stderr = captureStderr(function () {
-          for (var i = 0; i < 400; i++) {
+    it('should not print warnings', function (t, done) {
+      const server = createServer(function (req, res) {
+        const stderr = captureStderr(function () {
+          for (let i = 0; i < 400; i++) {
             onFinished(res, noop)
           }
         })
@@ -249,7 +277,7 @@ describe('onFinished(res, listener)', function () {
       })
 
       server.listen(function () {
-        var port = this.address().port
+        const port = this.address().port
         http.get('http://127.0.0.1:' + port, function (res) {
           res.resume()
           res.on('end', server.close.bind(server))
@@ -262,7 +290,7 @@ describe('onFinished(res, listener)', function () {
 describe('isFinished(res)', function () {
   describe('when response is invalid', function () {
     it('should throw TypeError for null and undefined', function () {
-      [null, undefined].forEach(function (value) {
+      ;[null, undefined].forEach(function (value) {
         assert.throws(function () {
           onFinished.isFinished(value)
         }, TypeError)
@@ -270,14 +298,14 @@ describe('isFinished(res)', function () {
     })
 
     it('should return undefined for unknown object, number, string, and boolean', function () {
-      [{}, 123, 'string', true, false].forEach(function (value) {
+      ;[{}, 123, 'string', true, false].forEach(function (value) {
         assert.strictEqual(onFinished.isFinished(value), undefined)
       })
     })
   })
 
-  it('should be false before response finishes', function (done) {
-    var server = http.createServer(function (req, res) {
+  it('should be false before response finishes', function (t, done) {
+    const server = createServer(function (req, res) {
       assert.ok(!onFinished.isFinished(res))
       res.end()
       done()
@@ -286,8 +314,8 @@ describe('isFinished(res)', function () {
     sendGet(server)
   })
 
-  it('should be true after response finishes', function (done) {
-    var server = http.createServer(function (req, res) {
+  it('should be true after response finishes', function (t, done) {
+    const server = createServer(function (req, res) {
       onFinished(res, function (err) {
         assert.ifError(err)
         assert.ok(onFinished.isFinished(res))
@@ -301,10 +329,10 @@ describe('isFinished(res)', function () {
   })
 
   describe('when requests pipelined', function () {
-    it('should have correct state when socket shared', function (done) {
-      var count = 0
-      var responses = []
-      var server = http.createServer(function (req, res) {
+    it('should have correct state when socket shared', function (t, done) {
+      let count = 0
+      const responses = []
+      const server = createServer(function (req, res) {
         responses.push(res)
 
         onFinished(req, function (err) {
@@ -330,19 +358,19 @@ describe('isFinished(res)', function () {
 
         req.resume()
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this)
         })
       })
     })
 
-    it('should handle aborted requests', function (done) {
-      var count = 0
-      var requests = 0
-      var server = http.createServer(function (req, res) {
+    it('should handle aborted requests', function (t, done) {
+      let count = 0
+      let requests = 0
+      const server = createServer(function (req, res) {
         requests++
 
         onFinished(req, function (err) {
@@ -366,10 +394,10 @@ describe('isFinished(res)', function () {
           writeRequest(socket, true)
         }
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this)
         })
       })
@@ -377,8 +405,8 @@ describe('isFinished(res)', function () {
   })
 
   describe('when response errors', function () {
-    it('should return true', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should return true', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(res, function (err) {
           assert.ok(err)
           assert.ok(onFinished.isFinished(res))
@@ -388,10 +416,10 @@ describe('isFinished(res)', function () {
         socket.on('error', noop)
         socket.write('W')
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this, true)
         })
       })
@@ -399,9 +427,9 @@ describe('isFinished(res)', function () {
   })
 
   describe('when the response aborts', function () {
-    it('should return true', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should return true', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         onFinished(res, function (err) {
           assert.ifError(err)
           assert.ok(onFinished.isFinished(res))
@@ -410,7 +438,7 @@ describe('isFinished(res)', function () {
         setTimeout(client.abort.bind(client), 0)
       })
       server.listen(function () {
-        var port = this.address().port
+        const port = this.address().port
         client = http.get('http://127.0.0.1:' + port)
         client.on('error', noop)
       })
@@ -420,8 +448,8 @@ describe('isFinished(res)', function () {
 
 describe('onFinished(req, listener)', function () {
   describe('when the request finishes', function () {
-    it('should fire the callback', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should fire the callback', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(req, done)
         req.resume()
         setTimeout(res.end.bind(res), 0)
@@ -430,8 +458,8 @@ describe('onFinished(req, listener)', function () {
       sendGet(server)
     })
 
-    it('should include the request object', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should include the request object', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(req, function (err, msg) {
           assert.ok(!err)
           assert.strictEqual(msg, req)
@@ -445,8 +473,8 @@ describe('onFinished(req, listener)', function () {
     })
 
     describe('when called after finish', function () {
-      it('should fire when called after finish', function (done) {
-        var server = http.createServer(function (req, res) {
+      it('should fire when called after finish', function (t, done) {
+        const server = createServer(function (req, res) {
           onFinished(req, function () {
             onFinished(req, done)
           })
@@ -457,12 +485,12 @@ describe('onFinished(req, listener)', function () {
         sendGet(server)
       })
 
-      describeAsyncHooks('when async local storage', function () {
-        it('should presist store in callback', function (done) {
-          var asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
-          var store = { foo: 'bar' }
+      describe('when async local storage', function () {
+        it('should presist store in callback', function (t, done) {
+          const asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
+          const store = { foo: 'bar' }
 
-          var server = http.createServer(function (req, res) {
+          const server = createServer(function (req, res) {
             onFinished(req, function () {
               asyncLocalStorage.run(store, function () {
                 onFinished(req, function () {
@@ -480,12 +508,12 @@ describe('onFinished(req, listener)', function () {
       })
     })
 
-    describeAsyncHooks('when async local storage', function () {
-      it('should presist store in callback', function (done) {
-        var asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
-        var store = { foo: 'bar' }
+    describe('when async local storage', function () {
+      it('should presist store in callback', function (t, done) {
+        const asyncLocalStorage = new asyncHooks.AsyncLocalStorage()
+        const store = { foo: 'bar' }
 
-        var server = http.createServer(function (req, res) {
+        const server = createServer(function (req, res) {
           asyncLocalStorage.run(store, function () {
             onFinished(req, function () {
               assert.strictEqual(asyncLocalStorage.getStore().foo, 'bar')
@@ -502,10 +530,10 @@ describe('onFinished(req, listener)', function () {
   })
 
   describe('when using keep-alive', function () {
-    it('should fire for each request', function (done) {
-      var called = false
-      var server = http.createServer(function (req, res) {
-        var data = ''
+    it('should fire for each request', function (t, done) {
+      let called = false
+      const server = createServer(function (req, res) {
+        let data = ''
 
         onFinished(req, function (err) {
           assert.ifError(err)
@@ -532,10 +560,10 @@ describe('onFinished(req, listener)', function () {
         socket.write('1\r\nA\r\n')
         socket.write('0\r\n\r\n')
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this, true)
         })
       })
@@ -543,8 +571,8 @@ describe('onFinished(req, listener)', function () {
   })
 
   describe('when request errors', function () {
-    it('should fire with error', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should fire with error', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(req, function (err) {
           assert.ok(err)
           server.close(done)
@@ -553,17 +581,17 @@ describe('onFinished(req, listener)', function () {
         socket.on('error', noop)
         socket.write('W')
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this, true)
         })
       })
     })
 
-    it('should include the request object', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should include the request object', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(req, function (err, msg) {
           assert.ok(err)
           assert.strictEqual(msg, req)
@@ -573,10 +601,10 @@ describe('onFinished(req, listener)', function () {
         socket.on('error', noop)
         socket.write('W')
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this, true)
         })
       })
@@ -584,10 +612,10 @@ describe('onFinished(req, listener)', function () {
   })
 
   describe('when requests pipelined', function () {
-    it('should handle socket errors', function (done) {
-      var count = 0
-      var server = http.createServer(function (req) {
-        var num = ++count
+    it('should handle socket errors', function (t, done) {
+      let count = 0
+      const server = createServer(function (req) {
+        const num = ++count
 
         onFinished(req, function (err) {
           assert.ok(err)
@@ -604,11 +632,11 @@ describe('onFinished(req, listener)', function () {
           req.resume()
         }
       })
-      var socket
-      var wait = 3
+      let socket
+      let wait = 3
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this)
         })
 
@@ -623,14 +651,14 @@ describe('onFinished(req, listener)', function () {
   })
 
   describe('when the request aborts', function () {
-    it('should execute the callback', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should execute the callback', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         onFinished(req, close(server, done))
         setTimeout(client.abort.bind(client), 0)
       })
       server.listen(function () {
-        var port = this.address().port
+        const port = this.address().port
         client = http.get('http://127.0.0.1:' + port)
         client.on('error', noop)
       })
@@ -638,10 +666,10 @@ describe('onFinished(req, listener)', function () {
   })
 
   describe('when calling many times on same request', function () {
-    it('should not print warnings', function (done) {
-      var server = http.createServer(function (req, res) {
-        var stderr = captureStderr(function () {
-          for (var i = 0; i < 400; i++) {
+    it('should not print warnings', function (t, done) {
+      const server = createServer(function (req, res) {
+        const stderr = captureStderr(function () {
+          for (let i = 0; i < 400; i++) {
             onFinished(req, noop)
           }
         })
@@ -652,7 +680,7 @@ describe('onFinished(req, listener)', function () {
       })
 
       server.listen(function () {
-        var port = this.address().port
+        const port = this.address().port
         http.get('http://127.0.0.1:' + port, function (res) {
           res.resume()
           res.on('end', server.close.bind(server))
@@ -662,14 +690,14 @@ describe('onFinished(req, listener)', function () {
   })
 
   describe('when CONNECT method', function () {
-    it('should fire when request finishes', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should fire when request finishes', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
       server.on('connect', function (req, socket, bodyHead) {
-        var data = [bodyHead]
+        const data = [bodyHead]
 
         onFinished(req, function (err) {
           assert.ifError(err)
@@ -706,14 +734,14 @@ describe('onFinished(req, listener)', function () {
       })
     })
 
-    it('should fire when called after finish', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should fire when called after finish', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
       server.on('connect', function (req, socket, bodyHead) {
-        var data = [bodyHead]
+        const data = [bodyHead]
 
         onFinished(req, function (err) {
           assert.ifError(err)
@@ -754,14 +782,14 @@ describe('onFinished(req, listener)', function () {
   })
 
   describe('when Upgrade request', function () {
-    it('should fire when request finishes', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should fire when request finishes', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
       server.on('upgrade', function (req, socket, bodyHead) {
-        var data = [bodyHead]
+        const data = [bodyHead]
 
         onFinished(req, function (err) {
           assert.ifError(err)
@@ -804,14 +832,14 @@ describe('onFinished(req, listener)', function () {
       })
     })
 
-    it('should fire when called after finish', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should fire when called after finish', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
       server.on('upgrade', function (req, socket, bodyHead) {
-        var data = [bodyHead]
+        const data = [bodyHead]
 
         onFinished(req, function (err) {
           assert.ifError(err)
@@ -864,8 +892,8 @@ describe('isFinished(req)', function () {
     assert.strictEqual(onFinished.isFinished({}), undefined)
   })
 
-  it('should be false before request finishes', function (done) {
-    var server = http.createServer(function (req, res) {
+  it('should be false before request finishes', function (t, done) {
+    const server = createServer(function (req, res) {
       assert.ok(!onFinished.isFinished(req))
       req.resume()
       res.end()
@@ -875,8 +903,8 @@ describe('isFinished(req)', function () {
     sendGet(server)
   })
 
-  it('should be true after request finishes', function (done) {
-    var server = http.createServer(function (req, res) {
+  it('should be true after request finishes', function (t, done) {
+    const server = createServer(function (req, res) {
       onFinished(req, function (err) {
         assert.ifError(err)
         assert.ok(onFinished.isFinished(req))
@@ -891,8 +919,8 @@ describe('isFinished(req)', function () {
   })
 
   describe('when request data buffered', function () {
-    it('should be false before request finishes', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should be false before request finishes', function (t, done) {
+      const server = createServer(function (req, res) {
         assert.ok(!onFinished.isFinished(req))
 
         req.pause()
@@ -909,8 +937,8 @@ describe('isFinished(req)', function () {
   })
 
   describe('when request errors', function () {
-    it('should return true', function (done) {
-      var server = http.createServer(function (req, res) {
+    it('should return true', function (t, done) {
+      const server = createServer(function (req, res) {
         onFinished(req, function (err) {
           assert.ok(err)
           assert.ok(onFinished.isFinished(req))
@@ -920,10 +948,10 @@ describe('isFinished(req)', function () {
         socket.on('error', noop)
         socket.write('W')
       })
-      var socket
+      let socket
 
       server.listen(function () {
-        socket = net.connect(this.address().port, function () {
+        socket = connect(this.address().port, function () {
           writeRequest(this, true)
         })
       })
@@ -931,9 +959,9 @@ describe('isFinished(req)', function () {
   })
 
   describe('when the request aborts', function () {
-    it('should return true', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should return true', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         onFinished(res, function (err) {
           assert.ifError(err)
           assert.ok(onFinished.isFinished(req))
@@ -942,7 +970,7 @@ describe('isFinished(req)', function () {
         setTimeout(client.abort.bind(client), 0)
       })
       server.listen(function () {
-        var port = this.address().port
+        const port = this.address().port
         client = http.get('http://127.0.0.1:' + port)
         client.on('error', noop)
       })
@@ -950,9 +978,9 @@ describe('isFinished(req)', function () {
   })
 
   describe('when CONNECT method', function () {
-    it('should be true immediately', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should be true immediately', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
@@ -989,14 +1017,14 @@ describe('isFinished(req)', function () {
       })
     })
 
-    it('should be true after request finishes', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should be true after request finishes', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
       server.on('connect', function (req, socket, bodyHead) {
-        var data = [bodyHead]
+        const data = [bodyHead]
 
         onFinished(req, function (err) {
           assert.ifError(err)
@@ -1036,9 +1064,9 @@ describe('isFinished(req)', function () {
   })
 
   describe('when Upgrade request', function () {
-    it('should be true immediately', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should be true immediately', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
@@ -1080,14 +1108,14 @@ describe('isFinished(req)', function () {
       })
     })
 
-    it('should be true after request finishes', function (done) {
-      var client
-      var server = http.createServer(function (req, res) {
+    it('should be true after request finishes', function (t, done) {
+      let client
+      const server = createServer(function (req, res) {
         res.statusCode = 405
         res.end()
       })
       server.on('upgrade', function (req, socket, bodyHead) {
-        var data = [bodyHead]
+        const data = [bodyHead]
 
         onFinished(req, function (err) {
           assert.ifError(err)
@@ -1134,12 +1162,12 @@ describe('isFinished(req)', function () {
   })
 })
 
-function captureStderr (fn) {
-  var chunks = []
-  var write = process.stderr.write
+function captureStderr(fn) {
+  const chunks = []
+  const write = process.stderr.write
 
-  process.stderr.write = function write (chunk, encoding) {
-    chunks.push(new Buffer(chunk, encoding)) // eslint-disable-line node/no-deprecated-api
+  process.stderr.write = function write(chunk, encoding) {
+    chunks.push(Buffer.from(chunk, encoding))
   }
 
   try {
@@ -1151,7 +1179,7 @@ function captureStderr (fn) {
   return Buffer.concat(chunks).toString('utf8')
 }
 
-function close (server, callback) {
+function close(server, callback) {
   return function (error) {
     server.close(function (err) {
       callback(error || err)
@@ -1159,27 +1187,32 @@ function close (server, callback) {
   }
 }
 
-function noop () {}
+function createServer(listener) {
+  const server = http.createServer(listener)
+  server.on('connection', (socket) => accepted.add(socket))
+  servers.add(server)
+  return server
+}
 
-function sendGet (server) {
-  server.listen(function onListening () {
-    var port = this.address().port
-    http.get('http://127.0.0.1:' + port, function onResponse (res) {
+function connect(port, callback) {
+  const socket = net.connect(port, callback)
+  sockets.add(socket)
+  return socket
+}
+
+function noop() {}
+
+function sendGet(server) {
+  server.listen(function onListening() {
+    const port = this.address().port
+    http.get('http://127.0.0.1:' + port, function onResponse(res) {
       res.resume()
       res.on('end', server.close.bind(server))
     })
   })
 }
 
-function tryRequire (name) {
-  try {
-    return require(name)
-  } catch (e) {
-    return {}
-  }
-}
-
-function writeRequest (socket, chunked) {
+function writeRequest(socket, chunked) {
   socket.write('GET / HTTP/1.1\r\n')
   socket.write('Host: localhost\r\n')
   socket.write('Connection: keep-alive\r\n')
