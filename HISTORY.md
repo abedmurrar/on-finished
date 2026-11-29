@@ -3,6 +3,8 @@
 
   * Fork of on-finished 2.4.2 at abedmurrar/on-finished, with the same behaviour
   * Strict TypeScript in `src/`, compiled to CommonJS, with hand-written `index.d.ts`
+  * `import` sees the same names as in 2.4.2 (`default`, `isFinished` and
+    `module.exports`, no `__esModule`)
     in the shape of `@types/on-finished`
   * Requires Node.js 22 or newer
   * No `var`: `const`, or `let` where reassigned (Biome's `noVar` rule)

@@ -10,12 +10,6 @@
 import type { EventEmitter } from 'node:events'
 import type { IncomingMessage, OutgoingMessage } from 'node:http'
 
-/** The `onFinished` function, and `onFinished.isFinished`. */
-export interface OnFinished {
-  <T extends IncomingMessage | OutgoingMessage>(msg: T, listener: (err: Error | null, msg: T) => void): T
-  isFinished(msg: IncomingMessage | OutgoingMessage): boolean
-}
-
 /**
  * A socket, as this module reads it.
  * @private
@@ -80,11 +74,25 @@ interface AttachedListener {
 
 /**
  * Module exports.
+ *
+ * `export =` compiles to `module.exports = onFinished` alone, which tsc
+ * puts at the end of index.js. A file with an ES `export` (even of types
+ * only) would also get tsc's `__esModule` marker, which `import` then
+ * lists as a name; 2.4.2 has none.
+ *
+ * `isFinished` is set on the function itself, so it is there once
+ * `module.exports` is the function. Node's `import` takes the names it
+ * lists from the text of index.js (cjs-module-lexer), and finds
+ * `isFinished` in the `module.exports.isFinished =` line below, as in
+ * 2.4.2. At run time that line writes to the original exports object,
+ * which the `module.exports = onFinished` at the end then replaces.
+ * test/property.js checks the names `import` lists.
  * @public
  */
 
-module.exports = onFinished
+onFinished.isFinished = isFinished
 module.exports.isFinished = isFinished
+export = onFinished
 
 /**
  * Module dependencies.
@@ -390,5 +398,19 @@ function eventListener(event: string, done: FirstDone): EventListener {
     const err = event === 'error' ? (arg1 as Error | null) : null
 
     done(err, this, event, args)
+  }
+}
+
+/**
+ * The types this module exports, merged with the function (types only, so
+ * nothing is emitted).
+ * @public
+ */
+
+declare namespace onFinished {
+  /** The `onFinished` function, and `onFinished.isFinished`. */
+  export interface OnFinished {
+    <T extends IncomingMessage | OutgoingMessage>(msg: T, listener: (err: Error | null, msg: T) => void): T
+    isFinished(msg: IncomingMessage | OutgoingMessage): boolean
   }
 }
