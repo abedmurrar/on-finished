@@ -472,6 +472,27 @@ describe('onFinished(req, listener)', function () {
       sendGet(server)
     })
 
+    // Not in 2.4.2, which threw `ee.on is not a function`: AWS Lambda adapters
+    // make requests like this one
+    it('should fire once when the socket is a plain object', async function () {
+      const req = new http.IncomingMessage({ readable: true })
+      req._read = function () {
+        this.push(null)
+      }
+      let calls = 0
+      await new Promise(function (resolve) {
+        onFinished(req, function (err, msg) {
+          assert.strictEqual(err, null)
+          assert.strictEqual(msg, req)
+          calls++
+          resolve()
+        })
+        req.resume()
+      })
+      req.emit('end')
+      assert.strictEqual(calls, 1)
+    })
+
     describe('when called after finish', function () {
       it('should fire when called after finish', function (t, done) {
         const server = createServer(function (req, res) {
