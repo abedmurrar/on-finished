@@ -475,7 +475,8 @@ describe('onFinished(req, listener)', function () {
     // Not in 2.4.2, which threw `ee.on is not a function`: AWS Lambda adapters
     // make requests like this one
     it('should fire once when the socket is a plain object', async function () {
-      const req = new http.IncomingMessage({ readable: true })
+      const req = new http.IncomingMessage({ readable: true, destroy: noop })
+      req.complete = true
       req._read = function () {
         this.push(null)
       }
