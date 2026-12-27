@@ -14,6 +14,9 @@
   * deps: remove ee-first; the part on-finished uses is ported into `src/index.ts`
     (ee-first 1.1.1, Copyright (c) 2014 Jonathan Ong, MIT License), with the same
     listeners, added and removed in the same order
+  * Accept a message whose socket is a plain object without `on`, as an AWS Lambda
+    adapter makes it: the message's own events are listened to, where 2.4.2 threw
+    `ee.on is not a function`
 
 2.4.2
 =====
